@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, RefreshCw, Save, Sparkles } from "lucide-react";
 import type { PagesContext } from "@sitecore-marketplace-sdk/client";
 import { DestinationSection } from "@/src/components/image-generator/destination-section";
+import { InsertSection } from "@/src/components/image-generator/insert-section";
 import { PromptSection } from "@/src/components/image-generator/prompt-section";
 import { ResultsGrid } from "@/src/components/image-generator/results-grid";
 import { ThemeSync } from "@/src/components/theme-sync";
@@ -21,6 +22,8 @@ import type {
   HubDestinationInfo,
 } from "@/src/lib/destinations";
 import { fetchHubDestinations, uploadToHub } from "@/src/lib/hub-client";
+import { insertImage, listImageTargets } from "@/src/lib/insert-targets";
+import type { ImageTarget } from "@/src/lib/insert-targets";
 import { buildPageBrief, buildPageBriefFromContext } from "@/src/lib/page-brief";
 import type { PageBrief } from "@/src/lib/page-brief";
 import { suggestPrompt } from "@/src/lib/prompt-suggestion";
@@ -60,7 +63,7 @@ export function ImageGenerator() {
 
   // Brief + prompt
   const [brief, setBrief] = useState<PageBrief>();
-  const [briefLoading, setBriefLoading] = useState(true);
+  const [briefLoading, setBriefLoading] = useState(false);
   const [suggestion, setSuggestion] = useState("");
   const [prompt, setPrompt] = useState("");
   const suggestionRef = useRef("");
@@ -81,6 +84,18 @@ export function ImageGenerator() {
   const [saving, setSaving] = useState(false);
   const [saveResult, setSaveResult] = useState<SaveResult>();
   const [saveError, setSaveError] = useState<string>();
+
+  // Insert into page
+  const [targets, setTargets] = useState<ImageTarget[]>([]);
+  const [targetsLoading, setTargetsLoading] = useState(false);
+  const [targetsError, setTargetsError] = useState<string>();
+  const [targetsTick, setTargetsTick] = useState(0);
+  const [targetKey, setTargetKey] = useState<string | null>(null);
+  const [inserting, setInserting] = useState(false);
+  const [insertResult, setInsertResult] = useState<string>();
+  const [insertError, setInsertError] = useState<string>();
+  /** Generated image id -> Media Library item id, so Save + Insert don't upload twice. */
+  const mediaIds = useRef(new Map<string, string>());
 
   const pageInfo = pagesContext?.pageInfo;
   const pageId = pageInfo?.id;
@@ -161,6 +176,41 @@ export function ImageGenerator() {
     };
   }, [client, contextId, pageId, language, pageName, pageDisplayName, pagePath, siteName, refreshTick]);
 
+  // 3. Image fields on the page and its components, refreshed when the layout changes.
+  useEffect(() => {
+    if (!client || !contextId || !pageId || !language) return;
+    let cancelled = false;
+    setTargetsLoading(true);
+    setTargetsError(undefined);
+    listImageTargets(client, contextId, { id: pageId, path: pagePath, language })
+      .then((list) => {
+        if (cancelled) return;
+        setTargets(list);
+        setTargetKey((current) =>
+          current && list.some((t) => t.key === current) ? current : list.length === 1 ? list[0].key : null,
+        );
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.warn("[insert] could not list image fields", err);
+        setTargets([]);
+        setTargetsError(errorMessage(err, "Could not read the page's components."));
+      })
+      .finally(() => !cancelled && setTargetsLoading(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [client, contextId, pageId, language, pagePath, targetsTick]);
+
+  useEffect(() => {
+    if (!client || !isInitialized || !pageId) return;
+    return client.subscribe("pages.content.layoutUpdated", {
+      onData: (data) => {
+        if (data.itemId === pageId) setTargetsTick((t) => t + 1);
+      },
+    });
+  }, [client, isInitialized, pageId]);
+
   const generate = useCallback(async () => {
     setGenerating(true);
     setPending(count);
@@ -168,6 +218,8 @@ export function ImageGenerator() {
     setSelectedId(null);
     setSaveResult(undefined);
     setSaveError(undefined);
+    setInsertResult(undefined);
+    setInsertError(undefined);
     setGenerateError(undefined);
     setGenerateWarning(undefined);
 
@@ -204,27 +256,38 @@ export function ImageGenerator() {
   const destinationLabel = DESTINATION_LABELS[destination];
   const hubDestination = isHubDestination(destination) ? destination : undefined;
 
+  const mediaFolder = folderPath.trim().replace(/\/+$/, "") || DEFAULT_FOLDER;
+
+  const fileNameFor = (image: GeneratedImage) =>
+    `${slugify(brief?.title || "generated-image")}-${image.id.slice(0, 6)}.${EXT_BY_MIME[image.mimeType] ?? "jpg"}`;
+
+  const ensureInMediaLibrary = async (image: GeneratedImage): Promise<string> => {
+    const existing = mediaIds.current.get(image.id);
+    if (existing) return existing;
+    if (!client || !contextId || !siteName || !language) {
+      throw new Error("The page context isn't ready yet. Try again in a moment.");
+    }
+    const { itemId } = await uploadToMediaLibrary(client, contextId, image, fileNameFor(image), {
+      folderPath: mediaFolder,
+      siteName,
+      language,
+    });
+    mediaIds.current.set(image.id, itemId);
+    return itemId;
+  };
+
   const save = async () => {
-    if (!selectedImage || !brief) return;
+    if (!selectedImage) return;
     setSaving(true);
     setSaveError(undefined);
     setSaveResult(undefined);
 
-    const ext = EXT_BY_MIME[selectedImage.mimeType] ?? "jpg";
-    const fileName = `${slugify(brief.title)}-${selectedImage.id.slice(0, 6)}.${ext}`;
+    const fileName = fileNameFor(selectedImage);
 
     try {
       if (!hubDestination) {
-        if (!client || !contextId || !siteName || !language) {
-          throw new Error("The page context isn't ready yet. Try again in a moment.");
-        }
-        const folder = folderPath.trim().replace(/\/+$/, "") || DEFAULT_FOLDER;
-        await uploadToMediaLibrary(client, contextId, selectedImage, fileName, {
-          folderPath: folder,
-          siteName,
-          language,
-        });
-        setSaveResult({ title: "Saved to Media Library", detail: `${folder}/${fileName}` });
+        await ensureInMediaLibrary(selectedImage);
+        setSaveResult({ title: "Saved to Media Library", detail: `${mediaFolder}/${fileName}` });
       } else {
         const info = hubInfos.find((h) => h.id === hubDestination);
         if (!info?.configured) throw new Error(`${destinationLabel} is not configured for this app.`);
@@ -242,6 +305,27 @@ export function ImageGenerator() {
       setSaving(false);
     }
   };
+
+  const selectedTarget = targets.find((t) => t.key === targetKey);
+
+  const insert = async () => {
+    if (!selectedImage || !selectedTarget || !client || !contextId || !language) return;
+    setInserting(true);
+    setInsertError(undefined);
+    setInsertResult(undefined);
+    try {
+      const mediaItemId = await ensureInMediaLibrary(selectedImage);
+      await insertImage(client, contextId, selectedTarget, mediaItemId, language, brief?.title ?? "");
+      setInsertResult(`Inserted into ${selectedTarget.componentName} · ${selectedTarget.fieldName}.`);
+      setTargets((list) => list.map((t) => (t.key === selectedTarget.key ? { ...t, hasValue: true } : t)));
+    } catch (err) {
+      setInsertError(errorMessage(err, "Inserting the image failed."));
+    } finally {
+      setInserting(false);
+    }
+  };
+
+  const busy = generating || saving || inserting;
 
   // ---- Render ----------------------------------------------------------------------------
 
@@ -328,7 +412,7 @@ export function ImageGenerator() {
         onReset={() => setPrompt(suggestion)}
         count={count}
         onCountChange={setCount}
-        disabled={generating || saving}
+        disabled={busy}
       />
 
       <Button
@@ -337,10 +421,10 @@ export function ImageGenerator() {
         size="lg"
         className="w-full"
         onClick={generate}
-        disabled={generating || saving || briefLoading || !prompt.trim()}
+        disabled={busy || !prompt.trim()}
       >
         {generating ? <Spinner aria-hidden /> : <Sparkles aria-hidden />}
-        {generating ? "Generating…" : images.length > 0 ? "Generate again" : "Generate images"}
+        {generating ? "Generating…" : "Generate"}
       </Button>
 
       {generateError && (
@@ -366,6 +450,35 @@ export function ImageGenerator() {
       {images.length > 0 && !generating && (
         <>
           <Separator />
+          <InsertSection
+            targets={targets}
+            loading={targetsLoading}
+            error={targetsError}
+            selectedKey={targetKey}
+            onSelect={(key) => {
+              setTargetKey(key);
+              setInsertError(undefined);
+              setInsertResult(undefined);
+            }}
+            onRefresh={() => setTargetsTick((t) => t + 1)}
+            onInsert={insert}
+            inserting={inserting}
+            noImage={!selectedImage}
+            disabled={saving || generating}
+          />
+          {insertError && (
+            <Alert variant="danger">
+              <AlertTitle>Couldn&apos;t insert</AlertTitle>
+              <AlertDescription>{insertError}</AlertDescription>
+            </Alert>
+          )}
+          {insertResult && (
+            <Alert variant="success">
+              <AlertDescription>{insertResult}</AlertDescription>
+            </Alert>
+          )}
+
+          <Separator />
           <DestinationSection
             destination={destination}
             onDestinationChange={(id) => {
@@ -376,7 +489,7 @@ export function ImageGenerator() {
             hubInfos={hubInfos}
             folderPath={folderPath}
             onFolderPathChange={setFolderPath}
-            disabled={saving}
+            disabled={busy}
           />
 
           <Button
@@ -384,7 +497,7 @@ export function ImageGenerator() {
             size="lg"
             className="w-full"
             onClick={save}
-            disabled={!selectedImage || saving}
+            disabled={!selectedImage || busy}
           >
             {saving ? <Spinner aria-hidden /> : <Save aria-hidden />}
             {saving ? "Saving…" : selectedImage ? saveLabel : "Select an image to save"}
