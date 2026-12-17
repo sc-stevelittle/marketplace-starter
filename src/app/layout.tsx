@@ -1,18 +1,24 @@
-import type { Metadata } from 'next'
+import type { Metadata } from "next";
+import { Geist } from "next/font/google";
+import "./globals.css";
+
+const geist = Geist({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: 'Sitecore Marketplace Extensions',
-  description: 'Sitecore Marketplace extension starter application',
-}
+  title: "Sitecore Marketplace Extensions",
+  description: "Sitecore Marketplace extension starter application",
+};
 
 export default function RootLayout({
   children,
 }: {
-  children: React.ReactNode
+  children: React.ReactNode;
 }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body className={`${geist.className} bg-background text-foreground antialiased`}>
+        {children}
+      </body>
     </html>
-  )
+  );
 }

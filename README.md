@@ -79,6 +79,19 @@ Note: You cannot access extension point routes directly in the browser (e.g., lo
 
 5. Install the application and test in the different extension points by following the [Sitecore documentation](https://doc.sitecore.com/mp/en/developers/marketplace/introduction-to-sitecore-marketplace.html)
 
+## 🎨 PixelForge: alternative image generator
+
+A Pages **page context panel** app (route `/pages-image-generator`) that reads the open page, suggests an image prompt, generates 1–3 variants with FLUX.2-pro (Microsoft Foundry) and saves the chosen image to the Media Library, SitecoreAI DAM or Sitecore Content Hub. The UI uses [Blok](https://blok.sitecore.com).
+
+1. Copy `.env.example` to `.env.local` and fill it in. **Keep every value server-side; never commit `.env.local` or prefix values with `NEXT_PUBLIC_`.**
+   - `FOUNDRY_ENDPOINT`, `FOUNDRY_API_KEY`: the FLUX.2-pro deployment.
+   - `APP_URL`: the public HTTPS URL of this app (used for the OAuth redirect URL).
+   - `SAI_DAM_*` / `CONTENT_HUB_*`: host URL, OAuth client ID and secret per DAM destination. A destination without these shows as "not configured" in the dropdown.
+2. In each Content Hub / DAM instance create an OAuth client (grant type **Authorization Code**) with redirect URL `<APP_URL>/oauth/callback`, and allow `<APP_URL>` in CORS. Users sign in with their own account in a popup, so assets are created as that user.
+3. In the Marketplace app registration, add a **Pages context panel** extension point pointing to `<APP_URL>/pages-image-generator`.
+
+Media Library saves use the Marketplace SDK (`xmc.agent.assetsUploadAsset`) with the signed-in Pages user's permissions.
+
 ## 📝 License
 
 This project is licensed under the terms specified in the [LICENSE](LICENSE) file.
