@@ -2,6 +2,10 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   pageExtensions: ["ts", "tsx", "js", "jsx"],
+  async redirects() {
+    // Extension points registered with the bare deployment URL land on the image generator.
+    return [{ source: "/", destination: "/pages-image-generator", permanent: false }];
+  },
   async headers() {
     return [
       {
