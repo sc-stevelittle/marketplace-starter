@@ -5,9 +5,9 @@ import { getHubInfo } from "@/src/lib/server/contenthub";
 
 export const runtime = "nodejs";
 
-/** Public, non-secret destination info (host, client id, redirect URI) for the sign-in popup. */
-export async function GET(req: Request) {
-  const destinations = HUB_DESTINATION_IDS.map((id) => getHubInfo(id, req));
+/** Public, non-secret destination info (label, configured, host). */
+export async function GET() {
+  const destinations = HUB_DESTINATION_IDS.map((id) => getHubInfo(id));
   return NextResponse.json<ApiEnvelope<{ destinations: HubDestinationInfo[] }>>({
     ok: true,
     data: { destinations },

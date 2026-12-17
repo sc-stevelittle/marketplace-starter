@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { isHubDestination } from "@/src/lib/destinations";
 import type { ApiEnvelope } from "@/src/lib/destinations";
+import { isSameOriginRequest } from "@/src/lib/server/request-guard";
 import { HubError, uploadAsset } from "@/src/lib/server/contenthub";
 import type { HubUploadResult } from "@/src/lib/server/contenthub";
 
@@ -33,10 +34,7 @@ function safeName(raw: string, mimeType: string): string {
   return `${base}.${ext}`;
 }
 
-/**
- * Uploads one generated image to the DAM *as the signed-in user*. The user's access
- * token is only forwarded to the host configured on the server and is never stored.
- */
+/** Uploads one generated image to the DAM using the server's service credentials. */
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -44,9 +42,7 @@ export async function POST(
   const { id } = await params;
   if (!isHubDestination(id)) return fail(404, "not_found", "Unknown destination.");
 
-  const auth = req.headers.get("authorization") ?? "";
-  const token = /^Bearer\s+(\S+)$/i.exec(auth)?.[1];
-  if (!token) return fail(401, "unauthorized", "Sign in to the destination first.");
+  if (!isSameOriginRequest(req)) return fail(403, "forbidden", "Cross-site requests are not allowed.");
 
   let body: { fileName?: unknown; mimeType?: unknown; b64?: unknown };
   try {
@@ -64,7 +60,7 @@ export async function POST(
   }
 
   try {
-    const result = await uploadAsset(id, token, {
+    const result = await uploadAsset(id, {
       name: safeName(typeof fileName === "string" ? fileName : "", mimeType),
       mimeType,
       bytes,

@@ -20,13 +20,7 @@ import type {
   GeneratedImage,
   HubDestinationInfo,
 } from "@/src/lib/destinations";
-import {
-  HubClientError,
-  fetchHubDestinations,
-  getStoredToken,
-  signIn,
-  uploadToHub,
-} from "@/src/lib/hub-client";
+import { fetchHubDestinations, uploadToHub } from "@/src/lib/hub-client";
 import { buildPageBrief, buildPageBriefFromContext } from "@/src/lib/page-brief";
 import type { PageBrief } from "@/src/lib/page-brief";
 import { suggestPrompt } from "@/src/lib/prompt-suggestion";
@@ -84,7 +78,6 @@ export function ImageGenerator() {
   const [destination, setDestination] = useState<DestinationId>("media-library");
   const [hubInfos, setHubInfos] = useState<HubDestinationInfo[]>([]);
   const [folderPath, setFolderPath] = useState(DEFAULT_FOLDER);
-  const [tokenTick, setTokenTick] = useState(0);
   const [saving, setSaving] = useState(false);
   const [saveResult, setSaveResult] = useState<SaveResult>();
   const [saveError, setSaveError] = useState<string>();
@@ -210,9 +203,6 @@ export function ImageGenerator() {
   const selectedImage = images.find((i) => i.id === selectedId);
   const destinationLabel = DESTINATION_LABELS[destination];
   const hubDestination = isHubDestination(destination) ? destination : undefined;
-  // tokenTick forces a re-read of sessionStorage after sign-in / expiry.
-  const connected = hubDestination ? getStoredToken(hubDestination) !== null : false;
-  void tokenTick;
 
   const save = async () => {
     if (!selectedImage || !brief) return;
@@ -239,11 +229,7 @@ export function ImageGenerator() {
         const info = hubInfos.find((h) => h.id === hubDestination);
         if (!info?.configured) throw new Error(`${destinationLabel} is not configured for this app.`);
 
-        // Must stay the first async step so the sign-in popup keeps the click's user activation.
-        const token = getStoredToken(hubDestination) ?? (await signIn(info));
-        setTokenTick((t) => t + 1);
-
-        const result = await uploadToHub(hubDestination, token, selectedImage, fileName);
+        const result = await uploadToHub(hubDestination, selectedImage, fileName);
         setSaveResult({
           title: `Saved to ${destinationLabel}`,
           detail: result.assetIdentifier ?? (result.assetId != null ? `Asset ${result.assetId}` : fileName),
@@ -251,12 +237,7 @@ export function ImageGenerator() {
         });
       }
     } catch (err) {
-      if (err instanceof HubClientError && err.code === "cancelled") {
-        setSaveError("Sign-in was cancelled. Nothing was saved.");
-      } else {
-        setSaveError(errorMessage(err, "Saving failed."));
-      }
-      setTokenTick((t) => t + 1);
+      setSaveError(errorMessage(err, "Saving failed."));
     } finally {
       setSaving(false);
     }
@@ -291,7 +272,7 @@ export function ImageGenerator() {
   }
 
   const noPage = !pageId;
-  const saveLabel = hubDestination && !connected ? `Sign in & save to ${destinationLabel}` : `Save to ${destinationLabel}`;
+  const saveLabel = `Save to ${destinationLabel}`;
 
   return (
     <main className="mx-auto flex w-full max-w-md flex-col gap-5 p-4">
@@ -393,7 +374,6 @@ export function ImageGenerator() {
               setSaveResult(undefined);
             }}
             hubInfos={hubInfos}
-            connected={connected}
             folderPath={folderPath}
             onFolderPathChange={setFolderPath}
             disabled={saving}

@@ -1,6 +1,5 @@
 "use client";
 
-import { Badge } from "@/src/components/ui/badge";
 import { Label } from "@/src/components/ui/label";
 import {
   Select,
@@ -22,8 +21,6 @@ interface DestinationSectionProps {
   destination: DestinationId;
   onDestinationChange: (id: DestinationId) => void;
   hubInfos: HubDestinationInfo[];
-  /** Whether a valid user token is held for the selected hub destination */
-  connected: boolean;
   folderPath: string;
   onFolderPathChange: (value: string) => void;
   disabled: boolean;
@@ -33,7 +30,6 @@ export function DestinationSection({
   destination,
   onDestinationChange,
   hubInfos,
-  connected,
   folderPath,
   onFolderPathChange,
   disabled,
@@ -84,16 +80,9 @@ export function DestinationSection({
       )}
 
       {selectedHub?.configured && (
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Badge colorScheme={connected ? "success" : "neutral"} size="sm">
-            {connected ? "Signed in" : "Not signed in"}
-          </Badge>
-          <span>
-            {connected
-              ? "Saving as you."
-              : `You'll be asked to sign in to ${DESTINATION_LABELS[selectedHub.id]}.`}
-          </span>
-        </div>
+        <p className="text-xs text-muted-foreground">
+          Saved to {DESTINATION_LABELS[selectedHub.id]} using the app&apos;s service account.
+        </p>
       )}
     </div>
   );

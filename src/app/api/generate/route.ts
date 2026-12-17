@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { ApiEnvelope, GeneratedImage } from "@/src/lib/destinations";
+import { isSameOriginRequest } from "@/src/lib/server/request-guard";
 import { FluxConfigError, generateImages } from "@/src/lib/server/flux";
 
 export const runtime = "nodejs";
@@ -21,6 +22,7 @@ function fail(status: number, code: string, message: string) {
 }
 
 export async function POST(req: Request) {
+  if (!isSameOriginRequest(req)) return fail(403, "forbidden", "Cross-site requests are not allowed.");
   let body: unknown;
   try {
     body = await req.json();

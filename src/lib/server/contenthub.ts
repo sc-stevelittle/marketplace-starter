@@ -4,14 +4,13 @@ import { DESTINATION_LABELS } from "@/src/lib/destinations";
 
 /**
  * Content Hub based destinations: the SitecoreAI DAM and an external Content Hub.
- * Both speak the same OAuth 2 (authorization code) + Upload API v2.0.
+ * Both speak the same OAuth 2 + Upload API v2.0.
  *
  * - Host, client id and client secret come from server env only.
- * - The user signs in via a popup; we exchange the code here (secret never reaches the
- *   browser) and hand the *user's* access token back, so every upload is attributed
- *   to the signed-in user, not a service account.
- * - The host is never taken from the request, so a forwarded bearer token can only
- *   ever be sent to the configured instance.
+ * - Auth is the OAuth *client credentials* grant: the server obtains (and caches) a token
+ *   for the OAuth client's mapped service user, so uploads are attributed to that service
+ *   account rather than the signed-in Pages user. Nothing secret reaches the browser.
+ * - The host is never taken from the request.
  */
 
 const ENV_PREFIX: Record<HubDestinationId, string> = {
@@ -51,20 +50,13 @@ export function getHubConfig(id: HubDestinationId): HubConfig | null {
   };
 }
 
-export function getRedirectUri(req: Request): string {
-  const base = process.env.APP_URL?.trim().replace(/\/+$/, "") || new URL(req.url).origin;
-  return `${base}/oauth/callback`;
-}
-
-export function getHubInfo(id: HubDestinationId, req: Request): HubDestinationInfo {
+export function getHubInfo(id: HubDestinationId): HubDestinationInfo {
   const cfg = getHubConfig(id);
   return {
     id,
     label: DESTINATION_LABELS[id],
     configured: cfg !== null,
     host: cfg?.host ?? null,
-    clientId: cfg?.clientId ?? null,
-    redirectUri: getRedirectUri(req),
   };
 }
 
@@ -78,33 +70,36 @@ export class HubError extends Error {
   }
 }
 
-export async function exchangeCode(
-  id: HubDestinationId,
-  code: string,
-  redirectUri: string,
-): Promise<{ accessToken: string; expiresIn: number }> {
-  const cfg = getHubConfig(id);
-  if (!cfg) throw new HubError(`${DESTINATION_LABELS[id]} is not configured.`, 503, "not_configured");
+const tokenCache = new Map<HubDestinationId, { token: string; expiresAt: number }>();
+const EXPIRY_SKEW_MS = 60_000;
+
+/** Client-credentials access token for the destination, cached until shortly before expiry. */
+async function getAccessToken(id: HubDestinationId, cfg: HubConfig, forceRefresh = false): Promise<string> {
+  const cached = tokenCache.get(id);
+  if (!forceRefresh && cached && cached.expiresAt - EXPIRY_SKEW_MS > Date.now()) return cached.token;
 
   const res = await fetch(`${cfg.host}/oauth/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
-      grant_type: "authorization_code",
-      code,
-      redirect_uri: redirectUri,
+      grant_type: "client_credentials",
       client_id: cfg.clientId,
       client_secret: cfg.clientSecret,
     }),
     cache: "no-store",
   });
   if (!res.ok) {
-    console.error("[hub] token exchange failed", id, res.status, (await res.text().catch(() => "")).slice(0, 300));
-    throw new HubError("Sign-in could not be completed. Check the OAuth client and redirect URL.", 401, "auth_failed");
+    console.error("[hub] token request failed", id, res.status, (await res.text().catch(() => "")).slice(0, 300));
+    throw new HubError(
+      `Could not authenticate with ${DESTINATION_LABELS[id]}. Check the OAuth client settings.`,
+      502,
+      "auth_failed",
+    );
   }
   const json = (await res.json()) as { access_token?: string; expires_in?: number };
-  if (!json.access_token) throw new HubError("Sign-in returned no access token.", 401, "auth_failed");
-  return { accessToken: json.access_token, expiresIn: json.expires_in ?? 3600 };
+  if (!json.access_token) throw new HubError("The token response had no access token.", 502, "auth_failed");
+  tokenCache.set(id, { token: json.access_token, expiresAt: Date.now() + (json.expires_in ?? 3600) * 1000 });
+  return json.access_token;
 }
 
 export interface HubUploadResult {
@@ -113,13 +108,28 @@ export interface HubUploadResult {
   url: string | null;
 }
 
-export async function uploadAsset(
-  id: HubDestinationId,
-  accessToken: string,
-  file: { name: string; mimeType: string; bytes: Buffer },
-): Promise<HubUploadResult> {
+type UploadFile = { name: string; mimeType: string; bytes: Buffer };
+
+export async function uploadAsset(id: HubDestinationId, file: UploadFile): Promise<HubUploadResult> {
   const cfg = getHubConfig(id);
   if (!cfg) throw new HubError(`${DESTINATION_LABELS[id]} is not configured.`, 503, "not_configured");
+  try {
+    return await runUpload(id, cfg, await getAccessToken(id, cfg), file);
+  } catch (err) {
+    // A cached token can be revoked/expired early: refresh once and retry.
+    if (err instanceof HubError && err.code === "unauthorized") {
+      return runUpload(id, cfg, await getAccessToken(id, cfg, true), file);
+    }
+    throw err;
+  }
+}
+
+async function runUpload(
+  id: HubDestinationId,
+  cfg: HubConfig,
+  accessToken: string,
+  file: UploadFile,
+): Promise<HubUploadResult> {
   const auth = { Authorization: `Bearer ${accessToken}` };
 
   // 1. Request an upload URL
@@ -140,7 +150,7 @@ export async function uploadAsset(
 
   const uploadUrl = new URL(location, cfg.host);
   if (uploadUrl.origin !== cfg.host) {
-    // Never forward the user's token to a host other than the configured instance.
+    // Never forward the token to a host other than the configured instance.
     throw new HubError("The DAM returned an unexpected upload host.", 502, "upload_failed");
   }
   const session = (await create.json()) as { upload_identifier: string; file_identifier: string };
@@ -183,11 +193,11 @@ async function assertOk(res: Response, step: string) {
   const text = await res.text().catch(() => "");
   console.error("[hub] failed to", step, res.status, text.slice(0, 500));
   if (res.status === 401) {
-    throw new HubError("Your session has expired. Sign in again.", 401, "unauthorized");
+    throw new HubError("The DAM rejected the service credentials.", 401, "unauthorized");
   }
   if (res.status === 403) {
     throw new HubError(
-      "You don't have permission to upload with this upload configuration.",
+      "The service account doesn't have permission to upload with this upload configuration.",
       403,
       "forbidden",
     );

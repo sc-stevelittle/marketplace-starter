@@ -85,9 +85,8 @@ A Pages **page context panel** app (route `/pages-image-generator`) that reads t
 
 1. Copy `.env.example` to `.env.local` and fill it in. **Keep every value server-side; never commit `.env.local` or prefix values with `NEXT_PUBLIC_`.**
    - `FOUNDRY_ENDPOINT`, `FOUNDRY_API_KEY`: the FLUX.2-pro deployment.
-   - `APP_URL`: the public HTTPS URL of this app (used for the OAuth redirect URL).
    - `SAI_DAM_*` / `CONTENT_HUB_*`: host URL, OAuth client ID and secret per DAM destination. A destination without these shows as "not configured" in the dropdown.
-2. In each Content Hub / DAM instance create an OAuth client (grant type **Authorization Code**) with redirect URL `<APP_URL>/oauth/callback`, and allow `<APP_URL>` in CORS. Users sign in with their own account in a popup, so assets are created as that user.
+2. In each Content Hub / DAM instance create an OAuth client with the **Client Credentials** grant, mapped to a service user that can upload assets (the default upload configuration is `AssetUploadConfiguration`; override with `*_UPLOAD_CONFIG`). The server fetches and caches the token, so uploads are attributed to that service user, not the Pages user.
 3. In the Marketplace app registration, add a **Pages context panel** extension point pointing to `<APP_URL>/pages-image-generator`.
 
 Media Library saves use the Marketplace SDK (`xmc.agent.assetsUploadAsset`) with the signed-in Pages user's permissions.
