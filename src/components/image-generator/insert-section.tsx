@@ -88,13 +88,14 @@ export function InsertSection({
 
       <Button
         type="button"
-        variant="outline"
+        variant="default"
+        colorScheme="primary"
         className="w-full"
         onClick={onInsert}
         disabled={disabled || inserting || noImage || !selectedKey || loading}
       >
         {inserting ? <Spinner aria-hidden /> : <ImagePlus aria-hidden />}
-        {inserting ? "Inserting…" : noImage ? "Select an image to insert" : "Insert"}
+        {inserting ? "Inserting…" : "Insert"}
       </Button>
       <p className="text-xs text-muted-foreground">
         Adds the image to the Media Library, then sets it on the selected field.

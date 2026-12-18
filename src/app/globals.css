@@ -632,3 +632,39 @@
     --shadow-inset: inset 0 2px 4px 0 rgba(255, 255, 255, 0.06);
     --shadow-elevated: rgba(255, 255, 255, 0.1) 0px 0px 0px 1px, rgba(255, 255, 255, 0.2) 0px 5px 10px, rgba(255, 255, 255, 0.4) 0px 15px 40px;
 }
+
+@layer base {
+  *,
+  ::after,
+  ::before {
+    border-color: var(--border);
+  }
+}
+
+@utility ai-500 {
+  background-image: linear-gradient(
+    90deg,
+    var(--color-purple-500) 0%,
+    var(--color-pink-500) 50%,
+    var(--color-blue-500) 100%
+  );
+  color: var(--color-white);
+}
+
+@utility ai-600 {
+  background-image: linear-gradient(
+    90deg,
+    var(--color-purple-600) 0%,
+    var(--color-pink-600) 50%,
+    var(--color-blue-600) 100%
+  );
+}
+
+@utility ai-700 {
+  background-image: linear-gradient(
+    90deg,
+    var(--color-purple-700) 0%,
+    var(--color-pink-700) 50%,
+    var(--color-blue-700) 100%
+  );
+}

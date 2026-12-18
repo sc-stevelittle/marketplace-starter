@@ -71,11 +71,12 @@ export function PromptSection({
         <Label>Variants</Label>
         <ToggleGroup
           type="single"
+          size="sm"
           value={String(count)}
           onValueChange={(v) => v && onCountChange(Number(v))}
           disabled={disabled}
           aria-label="Number of variants"
-          className="w-full"
+          className="w-full rounded-md border border-border p-0.5"
         >
           {[1, 2, 3].map((n) => (
             <ToggleGroupItem key={n} value={String(n)} aria-label={`${n} variant${n > 1 ? "s" : ""}`}>
